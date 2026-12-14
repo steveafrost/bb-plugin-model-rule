@@ -68,36 +68,40 @@ export default async function plugin(bb: BbPluginApi) {
   const settingsHandle = bb.settings.define({
     enabled: {
       type: "boolean",
-      label: "Enforce the model rule",
+      label: "Enforce model choices",
+      description: "Set a provider, then enter a model and reasoning level for each thread type you want to manage.",
       default: true,
     },
     providerId: {
       type: "string",
-      label: "Provider ID (for example pi, codex, or claude-code)",
+      label: "Provider ID",
+      description: "For example, pi, codex or claude-code.",
       experimental_schema: z.string().trim(),
       default: "",
     },
     rootModel: {
       type: "string",
-      label: "Model for threads without a parent",
+      label: "Root model",
+      description: "For threads without a parent.",
       experimental_schema: z.string().trim(),
       default: "",
     },
     rootReasoningLevel: {
       type: "string",
-      label: "Reasoning level for threads without a parent",
+      label: "Root reasoning level",
       experimental_schema: z.string().trim(),
       default: "",
     },
     childModel: {
       type: "string",
-      label: "Model for threads with a parent",
+      label: "Child model",
+      description: "Default for threads with a parent at any depth, unless a role route matches.",
       experimental_schema: z.string().trim(),
       default: "",
     },
     childReasoningLevel: {
       type: "string",
-      label: "Reasoning level for threads with a parent",
+      label: "Child reasoning level",
       experimental_schema: z.string().trim(),
       default: "",
     },
@@ -117,14 +121,14 @@ export default async function plugin(bb: BbPluginApi) {
     },
     includeExistingThreads: {
       type: "boolean",
-      label:
-        "Also apply to threads created before this plugin was installed (sweeps idle, unarchived threads at startup)",
+      label: "Include existing threads",
+      description: "Apply the rule to threads created before installation. At startup, check idle, unarchived threads.",
       default: false,
     },
     rejectOtherProviders: {
       type: "boolean",
-      label:
-        "Refuse messages to threads on a provider other than the rule's provider (off: flag them only)",
+      label: "Block messages on other providers",
+      description: "When on, block other providers even if a role route matches. When off, flag unmatched providers but let the message through.",
       default: false,
     },
   });

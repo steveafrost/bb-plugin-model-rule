@@ -567,3 +567,34 @@ describe("rule_get", () => {
     });
   });
 });
+
+it("keeps saved model pairs, role routes and both policy switches across a partial edit and reload", async () => {
+  const roleRoutes = "pi review,reviewer provider/check high\npi research provider/check medium";
+  const f = await fixture({ settings: { roleRoutes, includeExistingThreads: true, rejectOtherProviders: true } });
+  await f.harness.behavior.setSettings({ childReasoningLevel: "low" });
+  const { harness } = await f.harness.lifecycle.reload(plugin);
+  cleanup.push(() => harness.lifecycle.dispose());
+  expect(await harness.behavior.callRpc("rule_get", null)).toEqual({
+    enabled: true, providerId: "pi", root: ROOT, child: { ...CHILD, reasoningLevel: "low" },
+  });
+  const dispatch = harness.registrations.hooks["message.dispatch"]!;
+  const routed = await dispatch(
+    makeMessageDispatchHookContext({
+      thread: child({ title: "Reviewer: patch" }),
+      attempt: "start-turn",
+      requestedExecution: {
+        providerId: "pi", model: "provider/check", reasoningLevel: "high", serviceTier: "default", permissionMode: "full",
+      },
+    }),
+  );
+  expect(routed).toEqual({ action: "proceed" });
+  // Rejecting on a pre-install thread requires both switches to have survived.
+  const decision = await dispatch(
+    makeMessageDispatchHookContext({
+      thread: root({ createdAt: 1, providerId: "codex" }),
+      attempt: "start-turn",
+      requestedExecution: { providerId: "codex", ...ROOT, serviceTier: "default", permissionMode: "full" },
+    }),
+  );
+  expect(decision).toMatchObject({ action: "reject" });
+});
