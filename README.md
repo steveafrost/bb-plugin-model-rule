@@ -4,8 +4,9 @@ A [BB](https://getbb.app) plugin that keeps every thread on the model its
 position calls for, whoever creates the thread:
 
 - a thread **without a parent** runs the root model and reasoning level;
-- a thread **with a parent**, at any depth, runs the child model and
-  reasoning level.
+- a thread **with a parent**, at any depth, uses its title's role if you
+  configured one for its provider. Otherwise the child default applies on
+  your selected provider.
 
 You choose the provider and both pairs. A typical setup puts a strong model on
 the threads you talk to and a cheaper one on the subagents they start. Model
@@ -35,6 +36,30 @@ bb plugin config model-rule            # show the settings
 
 Use the provider ID and model IDs your BB offers, as the model picker and
 `bb thread spawn --provider … --model …` name them.
+
+### Optional child roles
+
+Set `roleRoutes` to one line per route: `provider role[,alias] model level`.
+Use IDs from `bb provider models <provider>`. For example:
+
+```sh
+bb plugin config model-rule set roleRoutes 'pi implementation,implement vendor/code high
+pi debug,complex-debugging vendor/debug high
+pi review,reviewer vendor/check high
+pi research vendor/check medium'
+```
+
+Use `--title "Review: checkout totals"` when you spawn a child. Only the
+text before the first colon counts. Case doesn't matter. Spaces in the
+prefix become hyphens, so `Complex debugging:` matches `complex-debugging`.
+Use each prefix only once per provider. The plugin checks the current title
+at dispatch, so keep the prefix when you rename a thread. Remove the prefix
+to return to normal provider rules on the next turn.
+
+Set the provider and both child defaults first. A route can opt a specific
+role on another provider into enforcement using that provider's model ID.
+It never switches providers. `rejectOtherProviders` takes priority.
+Clear `roleRoutes` to go back to just the root and child defaults.
 
 ### Settings
 
@@ -91,7 +116,7 @@ Use the provider ID and model IDs your BB offers, as the model picker and
 - **Provider.** BB cannot change a thread's provider after creation. The New
   thread composer is held on `providerId`, but `bb thread spawn --provider
   <other>`, a plugin or an automation can still create a thread on another
-  provider. The plugin then writes `violation: "provider"` to the thread's
+  provider. Unless a role route applies, the plugin then writes `violation: "provider"` to the thread's
   `model-rule` plugin metadata, logs a warning, and sends one notification
   through the Push Notifications plugin when it is installed. With
   `rejectOtherProviders` on, the first message is refused instead and BB

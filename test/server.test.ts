@@ -98,6 +98,115 @@ const root = (overrides: Partial<Thread> = {}) =>
 const child = (overrides: Partial<Thread> = {}) =>
   makeThreadResponse({ id: "thr_child", providerId: "pi", parentThreadId: "thr_root", createdAt: FUTURE, ...overrides });
 
+describe("role routes", () => {
+  const roleRoutes = [
+    "pi orchestration,implementation provider/code high",
+    "pi debug,complex-debugging provider/debug high",
+    "pi review,reviewer provider/check high",
+    "pi research provider/check medium",
+    "other debug debug-model high",
+  ].join("\n");
+
+  it.each([
+    ["Orchestration: plan", "provider/code", "high"],
+    ["Implementation: build", "provider/code", "high"],
+    ["  DEBUG : investigate", "provider/debug", "high"],
+    ["Complex debugging: regression", "provider/debug", "high"],
+    ["Review: patch", "provider/check", "high"],
+    ["Reviewer: patch", "provider/check", "high"],
+    ["Research: docs", "provider/check", "medium"],
+  ])("uses the same route on creation and first dispatch for %s", async (title, model, reasoningLevel) => {
+    const thread = child({ parentThreadId: "thr_child_parent", title });
+    const f = await fixture({ settings: { roleRoutes }, threads: [thread] });
+    const wanted = { model, reasoningLevel };
+    await f.harness.behavior.emitThreadEvent("thread.created", { thread });
+    expect(f.update).toHaveBeenCalledWith({ threadId: thread.id, ...wanted });
+    expect(await f.dispatch(thread, CHILD)).toMatchObject({ action: "wait" });
+    expect(await f.dispatch(thread, wanted)).toEqual({ action: "proceed" });
+  });
+
+  it("keeps root, untagged and unrelated titles on the original rules", async () => {
+    const f = await fixture({ settings: { roleRoutes } });
+    expect(await f.dispatch(root({ title: "Debug: issue" }), ROOT)).toEqual({ action: "proceed" });
+    for (const title of [null, "Debug issue", "Task: debug: issue", "Debugging: issue"]) {
+      expect(await f.dispatch(child({ title }), CHILD)).toEqual({ action: "proceed" });
+    }
+  });
+
+  it("uses the explicit provider's route for both thread and held message", async () => {
+    const thread = child({ providerId: "other", title: "Debug: issue" });
+    const row = makeQueueEntry({
+      id: "held",
+      threadId: thread.id,
+      ...CHILD,
+      waitingOn: { kind: "plugin", pluginId: "model-rule", reason: "x" },
+    });
+    const f = await fixture({ settings: { roleRoutes }, threads: [thread], rows: [row] });
+    const wanted = { model: "debug-model", reasoningLevel: "high" };
+    expect(await f.dispatch(thread, CHILD)).toMatchObject({ action: "wait" });
+    await f.harness.behavior.emitThreadEvent("message.queued", { entry: row });
+    expect(f.update).toHaveBeenCalledWith({ threadId: thread.id, ...wanted });
+    expect(f.rowUpdate).toHaveBeenCalledWith(expect.objectContaining({ queuedMessageId: row.id, ...wanted }));
+    expect(await f.dispatch(thread, wanted)).toEqual({ action: "proceed" });
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+
+  it("does not route a provider without a matching role or bypass strict mode", async () => {
+    const thread = child({ providerId: "other", title: "Research: docs" });
+    const f = await fixture({ threads: [thread], settings: { roleRoutes } });
+    await f.harness.behavior.emitThreadEvent("thread.created", { thread });
+    expect(f.update).not.toHaveBeenCalled();
+    expect(f.notify).toHaveBeenCalledOnce();
+    const strict = await fixture({ settings: { roleRoutes, rejectOtherProviders: true } });
+    expect(await strict.dispatch({ ...thread, title: "Debug: issue" }, CHILD)).toMatchObject({ action: "reject" });
+  });
+
+  it("re-evaluates the role when a held thread changes title", async () => {
+    const thread = child({ title: "Research: docs" });
+    const row = makeQueueEntry({
+      id: "held",
+      threadId: thread.id,
+      ...CHILD,
+      waitingOn: { kind: "plugin", pluginId: "model-rule", reason: "x" },
+    });
+    const f = await fixture({ settings: { roleRoutes }, threads: [thread], rows: [row] });
+    expect(await f.dispatch(thread, CHILD)).toMatchObject({ action: "wait" });
+    f.threads.set(thread.id, { ...thread, title: "Review: patch" });
+    await f.harness.behavior.emitThreadEvent("message.queued", { entry: row });
+    expect(row).toMatchObject({ model: "provider/check", reasoningLevel: "high" });
+  });
+
+  it("applies a new route without reload and removes it on reparenting to root", async () => {
+    const thread = child({ title: "Debug: issue" });
+    const f = await fixture({ threads: [thread] });
+    expect(await f.dispatch(thread, CHILD)).toEqual({ action: "proceed" });
+    await f.harness.behavior.setSettings({ roleRoutes });
+    expect(await f.dispatch(thread, CHILD)).toMatchObject({ action: "wait" });
+    const detached = { ...thread, parentThreadId: null };
+    f.threads.set(thread.id, detached);
+    await f.harness.behavior.emitThreadEvent("experimental_thread.parentChanged", {
+      thread: detached,
+      previousParentThreadId: thread.parentThreadId,
+    });
+    expect(f.update).toHaveBeenCalledWith({ threadId: thread.id, ...ROOT });
+  });
+
+  it("still skips hidden threads and unconfigured child defaults", async () => {
+    const thread = child({ title: "Debug: issue" });
+    const f = await fixture({ settings: { roleRoutes } });
+    expect(await f.dispatch({ ...thread, visibility: "hidden" }, CHILD)).toEqual({ action: "proceed" });
+    const noChild = await fixture({ settings: { roleRoutes, childModel: "" } });
+    expect(await noChild.dispatch(thread, ROOT)).toEqual({ action: "proceed" });
+  });
+
+  it.each(["pi debug x", "pi debug: x high", "pi debug x high\npi DEBUG y high"])(
+    "rejects malformed or duplicate routes: %s", async (value) => {
+      const f = await fixture();
+      await expect(f.harness.behavior.setSettings({ roleRoutes: value })).rejects.toThrow();
+    },
+  );
+});
+
 describe("thread events", () => {
   it("moves a new root thread from the child pair to the root pair", async () => {
     const thread = root();

@@ -1,6 +1,5 @@
-// Model Rule — keeps root threads and child threads on the provider models
-// set in the plugin settings, whoever creates the thread. Until a provider and
-// a model pair are set, the plugin changes nothing.
+// Model Rule — root and child defaults, with optional per-provider routes
+// for child title prefixes. No model is enforced on an unconfigured install.
 //
 // Three layers, strongest first:
 //   1. `message.dispatch` hook: a turn that would start on the wrong model is
@@ -20,10 +19,10 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
-  isConfigured,
   judge,
   matches,
-  skipReason,
+  parseRoleRoutes,
+  resolveTarget,
   wantedExecution,
   type Execution,
   type RuleThread,
@@ -102,6 +101,20 @@ export default async function plugin(bb: BbPluginApi) {
       experimental_schema: z.string().trim(),
       default: "",
     },
+    roleRoutes: {
+      type: "string",
+      label: "Child roles by title prefix",
+      description: "One line per route: provider role[,role] model level. Example: pi review,reviewer vendor/model high matches Review: or Reviewer: at any depth. Requires a child default.",
+      experimental_multiline: true,
+      experimental_schema: z.string().superRefine((value, ctx) => {
+        try {
+          parseRoleRoutes(value);
+        } catch (error) {
+          ctx.addIssue({ code: "custom", message: errorText(error) });
+        }
+      }),
+      default: "",
+    },
     includeExistingThreads: {
       type: "boolean",
       label:
@@ -117,9 +130,10 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const readSettings = async (): Promise<RuleSettings> => {
-    const raw = (await settingsHandle.get()) as RuleSettings;
+    const raw = await settingsHandle.get();
     return {
       ...raw,
+      roleRoutes: parseRoleRoutes(raw.roleRoutes),
       providerId: raw.providerId.trim(),
       rootModel: raw.rootModel.trim(),
       rootReasoningLevel: raw.rootReasoningLevel.trim(),
@@ -249,22 +263,20 @@ export default async function plugin(bb: BbPluginApi) {
     } catch {
       return; // deleted, or discarded before its first turn
     }
-    if (skipReason(thread, settings, cutoff) !== null) return;
-    let current: { model: string; reasoningLevel: string } | null = null;
-    if (thread.providerId === settings.providerId) {
-      try {
-        current = await bb.sdk.threads.defaultExecutionOptions({ threadId });
-      } catch (error) {
-        bb.log.warn(`could not read ${threadId}: ${errorText(error)}`);
-        return;
-      }
-    }
-    const verdict = judge(thread, current, settings, cutoff);
+    const verdict = resolveTarget(thread, settings, cutoff);
     if (verdict.kind === "wrong-provider") {
       await flagWrongProvider(thread, verdict.wanted, settings.providerId);
       return;
     }
-    if (verdict.kind !== "update") return;
+    if (verdict.kind !== "target") return;
+    let current;
+    try {
+      current = await bb.sdk.threads.defaultExecutionOptions({ threadId });
+    } catch (error) {
+      bb.log.warn(`could not read ${threadId}: ${errorText(error)}`);
+      return;
+    }
+    if (matches(current, verdict.wanted)) return;
     if (await setThreadExecution(threadId, verdict.wanted)) {
       bb.log.info(
         `${why}: ${threadId} ${current?.model ?? "?"}/${current?.reasoningLevel ?? "?"} -> ${verdict.wanted.model}/${verdict.wanted.reasoningLevel}`,
@@ -287,14 +299,12 @@ export default async function plugin(bb: BbPluginApi) {
       return;
     }
     // The rule was emptied, or the thread left it, while a row was held.
-    if (
-      !isConfigured(thread.parentThreadId, settings) ||
-      thread.providerId !== settings.providerId
-    ) {
+    const verdict = resolveTarget(thread, settings, cutoff);
+    if (verdict.kind !== "target") {
       await bb.experimental_hooks.recheck("message.dispatch");
       return;
     }
-    const wanted = wantedExecution(thread.parentThreadId, settings);
+    const { wanted } = verdict;
     await setThreadExecution(threadId, wanted);
     try {
       const rows = await bb.sdk.threads.queuedMessages.list({ threadId });
@@ -321,9 +331,6 @@ export default async function plugin(bb: BbPluginApi) {
   async function decideDispatch(ctx: DispatchContext): Promise<DispatchDecision> {
     const thread = ctx.thread;
     const settings = await readSettings();
-    if (skipReason(thread, settings, cutoff) !== null) {
-      return { action: "proceed" };
-    }
     // A message joining a running turn cannot change that turn's model.
     if (ctx.attempt === "join-turn") return { action: "proceed" };
 

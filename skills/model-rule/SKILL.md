@@ -10,7 +10,14 @@ The plugin sets the model of a thread from its position:
 - no parent: the root pair (`rootModel`, `rootReasoningLevel`);
 - any parent, at any depth: the child pair (`childModel`, `childReasoningLevel`).
 
-The rule applies to threads on one provider, `providerId`. Run
+A child title of the form `Role: scope` can override the child pair. Check
+`roleRoutes` for lines of the form `provider role[,alias] model level`.
+Match the current prefix before the first colon, ignoring case and replacing
+spaces with hyphens. Keep the prefix on renames. Never guess from the prompt.
+Root threads ignore prefixes. Both child defaults must be configured.
+
+The default rule applies to threads on `providerId`. An explicit role route
+can cover a second provider unless `rejectOtherProviders` is on. Run
 `bb plugin config model-rule` to see the current values.
 
 Model flags on `bb thread spawn` do not override the rule. A turn on the wrong
@@ -36,8 +43,7 @@ whose model or reasoning level is empty is also left alone.
 
 ## Limits
 
-- Only threads on `providerId` can be changed. A thread on another provider is
-  flagged in its `model-rule` plugin metadata (`violation: "provider"`), not
+- A thread on another provider without a matching route is flagged in its `model-rule` plugin metadata (`violation: "provider"`), not
   moved.
 - Archived and hidden threads are not touched.
 - Change settings only when the user asks.
