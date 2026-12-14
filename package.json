@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-model-rule",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Keep root threads on one model and child threads on another, even when a spawn command or another plugin asks for a different one.",
   "license": "MIT",
